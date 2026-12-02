@@ -1,103 +1,62 @@
-SHELL           := /bin/sh
+.DEFAULT_GOAL := all
 
-TARGET          = media_downloader
-BUILD_DIR       = .build
-SRC_DIR         ?= src
-CC              ?= gcc
+TARGET     := media_downloader
+SOURCES    := $(wildcard src/*.c)
+WARNINGS   := -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow \
+              -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes \
+              -Wmissing-declarations -Wundef -Wwrite-strings -Wswitch-default
+CFLAGS     ?= -O2
 
-CFLAGS_BASE     = -std=c23 -Iinclude
-
-CFLAGS_STRICT   = -Wall -Wextra -Werror -Wpedantic \
-                  -Wconversion -Wshadow -Wformat=2 \
-                  -Wstrict-prototypes -Wmissing-prototypes \
-                  -Wmissing-declarations -Wundef \
-                  -Wcast-align -Wwrite-strings \
-                  -Wswitch-default -Wimplicit-fallthrough \
-                  -Wmisleading-indentation \
-                  -Wstrict-aliasing=2
-
-CFLAGS_RELEASE  = -O3 -march=native -flto=auto \
-                  -fno-plt -fomit-frame-pointer
-
-CFLAGS_DEBUG    = -O0 -g3 -ggdb3 \
-                  -fno-strict-aliasing \
-                  -fstack-protector-strong \
-                  -fno-omit-frame-pointer \
-                  -fsanitize=address,undefined \
-                  -DDEBUG
-
-LDLIBS_RELEASE  = -flto
-LDLIBS_DEBUG    = -fsanitize=address,undefined
-
+# Windows uses the MinGW development packages. Unix uses system SDL packages.
 ifeq ($(OS),Windows_NT)
-    # Windows (w64devkit)
-    EXE_EXT      := .exe
-    RUN_CMD      = ./$(TARGET)$(EXE_EXT)
-
-    # My path of w64devkit
-    W64DEVKIT    ?= C:/Program Files/C and C++ compilers/w64devkit
-
-    CFLAGS_BASE  += -I"$(W64DEVKIT)/include"
-    LDLIBS_BASE  = -L"$(W64DEVKIT)/lib" \
-                   -lSDL3_image \
-                   -lSDL3_ttf \
-                   -lSDL3
+    PLATFORM       := windows
+    PROGRAM        := $(TARGET).exe
+    SDL_PREFIX     ?= $(subst \,/,$(USERPROFILE))/.local
+    SDL_CFLAGS     := -isystem "$(SDL_PREFIX)/include"
+    PLATFORM_FLAGS := -mwindows -L"$(SDL_PREFIX)/lib"
+    SDL_LIBS       := -lSDL3_image -lSDL3_ttf -lSDL3
 else
-    # Linux
-    EXE_EXT      :=
-    RUN_CMD      = ./$(TARGET)
-
-    SDL_PACKAGES = sdl3 sdl3-image sdl3-ttf
-    SDL_CFLAGS   = $(shell pkg-config --cflags $(SDL_PACKAGES) 2>/dev/null)
-    SDL_LIBS     = $(shell pkg-config --libs   $(SDL_PACKAGES) 2>/dev/null)
-
-    ifeq ($(strip $(SDL_LIBS)),)
-        $(error SDL3 not found.
-    endif
-
-    CFLAGS_BASE  += $(SDL_CFLAGS)
-    LDLIBS_BASE  = $(SDL_LIBS)
-
-    CFLAGS_DEBUG += -fsanitize-address-use-after-scope
+    PLATFORM       := $(shell uname -s)
+    PROGRAM        := $(TARGET)
+    PKG_CONFIG     ?= pkg-config
+    SDL_PACKAGES   := sdl3 sdl3-image sdl3-ttf
+    SDL_CFLAGS      = $(shell $(PKG_CONFIG) --cflags $(SDL_PACKAGES))
+    SDL_LIBS        = $(shell $(PKG_CONFIG) --libs $(SDL_PACKAGES))
 endif
 
-MKDIR           = mkdir -p $(BUILD_DIR)
-CLEAN           = rm -f $(TARGET)$(EXE_EXT) && rm -rf $(BUILD_DIR)
+BUILD_DIR := .build/$(PLATFORM)/src
+OBJECTS   := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 
-override CFLAGS := $(CFLAGS_BASE)
-override LDLIBS := $(LDLIBS_BASE)
+.PHONY: all run clean rebuild debug release check-sdl
 
-SRCS          = $(wildcard $(SRC_DIR)/*.c)
-OBJS          = $(addprefix $(BUILD_DIR)/,$(notdir $(SRCS:.c=.o)))
-DEPS          = $(OBJS:.o=.d)
+all: $(PROGRAM)
+
+$(PROGRAM): $(OBJECTS)
+	$(CC) $(LDFLAGS) $(PLATFORM_FLAGS) $^ -o "$@" $(SDL_LIBS) $(LDLIBS)
+
+$(BUILD_DIR)/%.o: src/%.c Makefile | $(BUILD_DIR) check-sdl
+	$(CC) $(CPPFLAGS) -Iinclude $(SDL_CFLAGS) -std=c17 $(WARNINGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
 
 $(BUILD_DIR):
-	$(MKDIR)
+	mkdir -p "$@"
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+check-sdl:
+ifeq ($(OS),Windows_NT)
+	@test -f "$(SDL_PREFIX)/include/SDL3/SDL.h" && test -f "$(SDL_PREFIX)/include/SDL3_image/SDL_image.h" && test -f "$(SDL_PREFIX)/include/SDL3_ttf/SDL_ttf.h" || { echo "Install the SDL development packages or set SDL_PREFIX (see README.md)."; exit 1; }
+else
+	@$(PKG_CONFIG) --print-errors --exists $(foreach p,$(SDL_PACKAGES),'$(p) >= 3.2.0')
+endif
 
-$(TARGET)$(EXE_EXT): $(OBJS)
-	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+run: all
+	./$(PROGRAM)
 
-.PHONY: all clean run rebuild debug release
-
-all: $(TARGET)$(EXE_EXT)
-
-debug: CFLAGS = $(CFLAGS_BASE) $(CFLAGS_STRICT) $(CFLAGS_DEBUG)
-debug: LDLIBS = $(LDLIBS_BASE) $(LDLIBS_DEBUG)
-debug: clean all
-
-release: CFLAGS = $(CFLAGS_BASE) $(CFLAGS_STRICT) $(CFLAGS_RELEASE)
-release: LDLIBS = $(LDLIBS_BASE) $(LDLIBS_RELEASE)
-release: clean all
-
-run: $(TARGET)$(EXE_EXT)
-	$(RUN_CMD)
+debug:   CFLAGS := -O0 -g3 -DDEBUG
+release: CFLAGS := -O3
+debug release rebuild:
+	$(MAKE) clean
+	$(MAKE) all CFLAGS="$(CFLAGS)"
 
 clean:
-	$(CLEAN)
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(PROGRAM)
 
-rebuild: clean all
-
--include $(DEPS)
+-include $(OBJECTS:.o=.d)

@@ -17,8 +17,7 @@ const char *const AUDIO_QUALITIES[] =
     "128K",
     "192K",
     "256K",
-    "320K",
-    "0"
+    "320K"
 };
 
 const size_t AUDIO_QUALITIES_COUNT = sizeof(AUDIO_QUALITIES) / sizeof(AUDIO_QUALITIES[0]);
@@ -39,8 +38,7 @@ const char *const VIDEO_QUALITIES[] =
     "720p",
     "1080p",
     "1440p",
-    "2160p",
-    "best"
+    "2160p"
 };
 
 const size_t VIDEO_QUALITIES_COUNT = sizeof(VIDEO_QUALITIES) / sizeof(VIDEO_QUALITIES[0]);

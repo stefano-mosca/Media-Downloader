@@ -1,9 +1,12 @@
 # Media Downloader
 
+A SDL3 desktop app for downloading audio, videos, and playlists with yt-dlp.
+
+#
+
 <img width="946" height="712" alt="image" src="https://github.com/user-attachments/assets/c3b97d7b-b1b6-4c85-a0ec-39a6c6c9445a" />
 
 #
-A SDL3 desktop app for downloading audio, videos, and playlists with yt-dlp.
 
 ## Linux
 

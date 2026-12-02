@@ -1,127 +1,115 @@
-#include <widget.h>
+#include <frontend.h>
+#include <formats.h>
 #include <SDL3_image/SDL_image.h>
 #include <stdlib.h>
 
-static void update_fonts(SDL_Renderer *renderer, TTF_Font *font, float base_size);
-static void update_render_scale(SDL_Renderer *renderer);
-
-int main(void)
+static bool frontend_init(Frontend *ui)
 {
-    if (!SDL_Init(SDL_INIT_VIDEO))
+    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+    if (!TTF_Init()) return false;
+
+    if (!SDL_CreateWindowAndRenderer("Media Downloader", WIDTH, HEIGHT,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &ui->window, &ui->graphics.renderer))
     {
-        SDL_Log("Error SDL: %s", SDL_GetError());
-        return EXIT_FAILURE;
+        return false;
     }
 
-    if (!TTF_Init())
+    SDL_SetWindowMinimumSize(ui->window, 720, 540);
+    if (!SDL_SetRenderLogicalPresentation(ui->graphics.renderer, WIDTH, HEIGHT, SDL_LOGICAL_PRESENTATION_LETTERBOX))
     {
-        SDL_Log("Error TTF: %s", SDL_GetError());
-        return EXIT_FAILURE;
+        return false;
     }
 
-    SDL_Window *window = NULL;
-    SDL_Renderer *renderer = NULL;
+    const char *base = SDL_GetBasePath();
+    if (!base) return false;
 
-    if (!SDL_CreateWindowAndRenderer("Media Downloader", WIDTH, HEIGHT, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
+    char *path = NULL;
+    if (SDL_asprintf(&path, "%sassets/Images/logo.png", base) < 0) return false;
+    ui->logo = IMG_LoadTexture(ui->graphics.renderer, path);
+    SDL_free(path);
+    if (!ui->logo) return false;
+
+    if (SDL_asprintf(&path, "%sassets/Fonts/Inter_18pt-SemiBold.ttf", base) < 0) return false;
+    ui->graphics.font = TTF_OpenFont(path, 15);
+    SDL_free(path);
+    if (!ui->graphics.font) return false;
+
+    const char *folder = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+    ui->folder = SDL_strdup(folder ? folder : ".");
+    return ui->folder != NULL;
+}
+
+static bool render_frame(Frontend *ui)
+{
+    SDL_FRect presentation;
+    if (!SDL_GetRenderLogicalPresentationRect(ui->graphics.renderer, &presentation)) return false;
+
+    float scale = presentation.w / WIDTH;
+    if (scale > 0.0f && scale != ui->graphics.scale)
     {
-        SDL_Log("Error SDL window: %s", SDL_GetError());
-        SDL_Quit();
-        return EXIT_FAILURE;
+        if (!TTF_SetFontSize(ui->graphics.font, 15.0f * scale)) return false;
+        ui->graphics.scale = scale;
     }
 
-    SDL_SetRenderVSync(renderer, 1);
-    SDL_SetWindowMinimumSize(window, (int) WIDTH / 1.3, (int) HEIGHT / 1.3);
+    frontend_form(ui, NULL);
+    return SDL_RenderPresent(ui->graphics.renderer);
+}
 
-    SDL_Texture *logo = IMG_LoadTexture(renderer, "assets/Images/logo.png");
+static void frontend_destroy(Frontend *ui)
+{
+    SDL_free(ui->folder);
+    SDL_DestroyProcess(ui->process);
+    widget_renderer_destroy(&ui->graphics);
 
-    if (!logo)
+    TTF_CloseFont(ui->graphics.font);
+    SDL_DestroyTexture(ui->logo);
+    SDL_DestroyRenderer(ui->graphics.renderer);
+    SDL_DestroyWindow(ui->window);
+    if (TTF_WasInit()) TTF_Quit();
+    SDL_Quit();
+}
+
+int frontend_run(void)
+{
+    Frontend ui =
     {
-        SDL_Log("Error loading logo: %s", SDL_GetError());
-        SDL_DestroyRenderer(renderer);
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return EXIT_FAILURE;
-    }
-
-    TTF_Font *font_semibold = TTF_OpenFont("assets/Fonts/Inter_18pt-SemiBold.ttf", 15);
-    if (!font_semibold)
-    {
-        SDL_Log("Error loading Bold Font: %s", SDL_GetError());
-        SDL_DestroyTexture(logo);
-        SDL_DestroyRenderer(renderer);
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return EXIT_FAILURE;
-    }
-
-    update_fonts(renderer, font_semibold, 15.0f);
-    update_render_scale(renderer);
-
-    Widget ui[] =
-    {
-        {
-            .type = wd_image, .rect = {32.0f, 18.0f, 36.17f, 44.0f}, .visible = true, 
-            .texture = logo
-        },
-
-        {
-          .type = wd_text, .rect = {80.17f, 31.0f, 136.0f, 18.0f}, .visible = true,
-          .text = { .text = "Media Downloader", .font = font_semibold, .color = { HEXCOLOR(0xF5F7FAFF) } }
-        },
-
-        {
-          .type = wd_text, .rect = {180.0f, 124.0f, 64.0f, 16.0f}, .visible = true,
-          .text = { .text = "Media link", .font = font_semibold, .color = { HEXCOLOR(0xF5F7FAFF) } }
-        },
+        .graphics.scale = 1.0f,
+        .audio_quality = 1,
+        .video_quality = VIDEO_QUALITIES_COUNT - 1
     };
 
-    bool running = true;
-    SDL_Event event;
-
-    while (running)
+    if (!frontend_init(&ui))
     {
-        while (SDL_PollEvent(&event))
-        {
-            if (event.type == SDL_EVENT_QUIT)
-            {
-                running = false;
-            }
-
-            if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
-            {
-                update_render_scale(renderer);
-                update_fonts(renderer, font_semibold, 15.0f);
-            }
-        }
-
-        SDL_SetRenderDrawColor(renderer, HEXCOLOR(0x0F1115FF));
-        SDL_RenderClear(renderer);
-
-        size_t ui_cout = sizeof(ui) / sizeof(ui[0]);
-        for (size_t i = 0; i < ui_cout; ++i)
-        {
-            widget_render(&ui[i], renderer);
-        }
-
-        SDL_RenderPresent(renderer);
+        SDL_Log("Error initializing frontend: %s", SDL_GetError());
+        frontend_destroy(&ui);
+        return EXIT_FAILURE;
     }
 
-    TTF_CloseFont(font_semibold);
-    SDL_DestroyTexture(logo);
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
+    SDL_Event event;
+    bool redraw = true;
+    int result = EXIT_SUCCESS;
 
-    return 0;
-}
+    while (!ui.quit || ui.choosing)
+    {
+        if (redraw && !render_frame(&ui))
+        {
+            SDL_Log("Error rendering frontend: %s", SDL_GetError());
+            result = EXIT_FAILURE;
+            break;
+        }
 
-static void update_fonts(SDL_Renderer *renderer, TTF_Font *font, float base_size) 
-{
-    TTF_SetFontSize(font, base_size * ui_get_scale(renderer));
-}
+        redraw = false;
+        if (SDL_WaitEventTimeout(&event, ui.process ? 150 : -1))
+        {
+            do
+            {
+                if (frontend_event(&ui, &event)) redraw = true;
+            } while (SDL_PollEvent(&event));
+        }
 
-static void update_render_scale(SDL_Renderer *renderer)
-{
-    float s = ui_get_scale(renderer);
-    SDL_SetRenderScale(renderer, s, s);
+        if (update_download(&ui)) redraw = true;
+    }
+
+    frontend_destroy(&ui);
+    return result;
 }

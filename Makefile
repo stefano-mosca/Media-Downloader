@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := all
 
-TARGET     := media_downloader
+TARGET     := Media Downloader
 SOURCES    := $(wildcard src/*.c)
 WARNINGS   := -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow \
               -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes \
@@ -10,6 +10,7 @@ CFLAGS     ?= -O2
 # Windows uses the MinGW development packages. Unix uses system SDL packages.
 ifeq ($(OS),Windows_NT)
     PLATFORM       := windows
+    WINDRES        ?= windres
     PROGRAM        := $(TARGET).exe
     SDL_PREFIX     ?= $(subst \,/,$(USERPROFILE))/.local
     SDL_CFLAGS     := -isystem "$(SDL_PREFIX)/include"
@@ -27,15 +28,42 @@ endif
 BUILD_DIR := .build/$(PLATFORM)/src
 OBJECTS   := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 
+# Escape spaces only in make targets. Shell commands use the quoted filename.
+empty :=
+space := $(empty) $(empty)
+PROGRAM_TARGET := $(subst $(space),\ ,$(PROGRAM))
+
+ifeq ($(OS),Windows_NT)
+    ICON := $(BUILD_DIR)/logo.ico
+    ICON_OBJECT := $(BUILD_DIR)/icon.o
+
+$(ICON): assets/Images/logo.png | $(BUILD_DIR)
+	ffmpeg -nostdin -loglevel error -y -i "$<" \
+	    -filter_complex "format=rgba,pad=max(iw\,ih):max(iw\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0,split=3[a][b][c];[a]scale=16:16[s];[b]scale=32:32[m];[c]scale=48:48[l]" \
+	    -map "[s]" -map "[m]" -map "[l]" -c:v bmp -pix_fmt bgra "$@"
+
+$(ICON_OBJECT): assets/icon.rc $(ICON) | $(BUILD_DIR)
+	$(WINDRES) -I "$(BUILD_DIR)" -i "$<" -O coff -o "$@"
+endif
+
 .PHONY: all run clean rebuild debug release check-sdl
 
-all: $(PROGRAM)
+all: $(PROGRAM_TARGET)
 
-$(PROGRAM): $(OBJECTS)
+$(PROGRAM_TARGET): $(OBJECTS) $(ICON_OBJECT)
 	$(CC) $(LDFLAGS) $(PLATFORM_FLAGS) $^ -o "$@" $(SDL_LIBS) $(LDLIBS)
 
+ASSET_INCLUDES := $(BUILD_DIR)/logo.inc $(BUILD_DIR)/inter.inc
+$(BUILD_DIR)/frontend.o: $(ASSET_INCLUDES)
+$(BUILD_DIR)/logo.inc: assets/Images/logo.png
+$(BUILD_DIR)/inter.inc: assets/Fonts/Inter_18pt-SemiBold.ttf
+$(ASSET_INCLUDES): | $(BUILD_DIR)
+	@od -An -v -tu1 "$<" > "$@.tmp"
+	@awk 'BEGIN { OFS="," } { $$1=$$1; print $$0 "," }' "$@.tmp" > "$@"
+	@$(RM) "$@.tmp"
+
 $(BUILD_DIR)/%.o: src/%.c Makefile | $(BUILD_DIR) check-sdl
-	$(CC) $(CPPFLAGS) -Iinclude $(SDL_CFLAGS) -std=c17 $(WARNINGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) -Iinclude -I"$(BUILD_DIR)" $(SDL_CFLAGS) -std=c17 $(WARNINGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
 
 $(BUILD_DIR):
 	mkdir -p "$@"
@@ -48,7 +76,7 @@ else
 endif
 
 run: all
-	./$(PROGRAM)
+	"./$(PROGRAM)"
 
 debug:   CFLAGS := -O0 -g3 -DDEBUG
 release: CFLAGS := -O3
@@ -57,6 +85,6 @@ debug release rebuild:
 	$(MAKE) all CFLAGS="$(CFLAGS)"
 
 clean:
-	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(PROGRAM)
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(ASSET_INCLUDES) $(ICON) $(ICON_OBJECT) "$(PROGRAM)"
 
 -include $(OBJECTS:.o=.d)

@@ -3,6 +3,16 @@
 #include <SDL3_image/SDL_image.h>
 #include <stdlib.h>
 
+static const unsigned char logo_png[] =
+{
+#include "logo.inc"
+};
+
+static const unsigned char inter_ttf[] =
+{
+#include "inter.inc"
+};
+
 static bool frontend_init(Frontend *ui)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) return false;
@@ -20,18 +30,21 @@ static bool frontend_init(Frontend *ui)
         return false;
     }
 
-    const char *base = SDL_GetBasePath();
-    if (!base) return false;
-
-    char *path = NULL;
-    if (SDL_asprintf(&path, "%sassets/Images/logo.png", base) < 0) return false;
-    ui->logo = IMG_LoadTexture(ui->graphics.renderer, path);
-    SDL_free(path);
+    SDL_IOStream *logo = SDL_IOFromConstMem(logo_png, sizeof(logo_png));
+    if (!logo) return false;
+    SDL_Surface *icon = IMG_Load_IO(logo, true);
+    if (!icon) return false;
+    if (!SDL_SetWindowIcon(ui->window, icon))
+    {
+        SDL_Log("Could not set window icon: %s", SDL_GetError());
+    }
+    ui->logo = SDL_CreateTextureFromSurface(ui->graphics.renderer, icon);
+    SDL_DestroySurface(icon);
     if (!ui->logo) return false;
 
-    if (SDL_asprintf(&path, "%sassets/Fonts/Inter_18pt-SemiBold.ttf", base) < 0) return false;
-    ui->graphics.font = TTF_OpenFont(path, 15);
-    SDL_free(path);
+    SDL_IOStream *font = SDL_IOFromConstMem(inter_ttf, sizeof(inter_ttf));
+    if (!font) return false;
+    ui->graphics.font = TTF_OpenFontIO(font, true, 15);
     if (!ui->graphics.font) return false;
 
     const char *folder = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
